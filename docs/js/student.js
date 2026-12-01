@@ -198,11 +198,14 @@ async function loadReceived() {
   const id = state.assignment.imageId;
   if (recvShown === id) return;
   recvShown = id;
+  const btn = $('#decodeBtn');
+  btn.disabled = true; btn.textContent = 'Loading photo…';
   try {
     recvBytes = await api(`/classes/${cid}/images/${id}`, { headers: auth(), binary: true });
     $('#recvImg').src = blobUrl(recvBytes);
+    btn.disabled = false; btn.textContent = 'Decode';
     toast('A photo arrived!');
-  } catch (e) { recvShown = null; showError(e.message); setTimeout(() => state && route(state), 3000); }
+  } catch (e) { recvShown = null; showError(e.message); setTimeout(() => { if (state) { phase = null; route(state); } }, 3000); }
 }
 
 $('#decodeBtn').addEventListener('click', async () => {
