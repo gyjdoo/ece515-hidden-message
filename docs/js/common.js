@@ -1,7 +1,9 @@
 // Shared helpers: backend calls, storage, small DOM utilities.
 
 const cfg = window.HME_CONFIG || {};
-export const API_BASE = String(cfg.apiBase || '').replace(/\/+$/, '');
+// Served by a local / LAN backend (npm start)? Then talk to that same server, not the configured one.
+const LOCAL_HOST = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|.+\.localhost|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/i.test(location.hostname);
+export const API_BASE = LOCAL_HOST ? '' : String(cfg.apiBase || '').replace(/\/+$/, '');
 
 export function backendProblem() {
   if (!API_BASE && /\.github\.io$/i.test(location.hostname)) {
