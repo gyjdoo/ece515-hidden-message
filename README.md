@@ -6,6 +6,7 @@ A classroom app for teaching steganography with pixel parity. Each student hides
 - Works on phones and laptops. All text in the app is in English.
 - The front end is static (GitHub Pages). A small zero-dependency Node.js backend holds live class state, stores the PNGs, and does the random distribution.
 - **Decoding reads only the PNG's pixel values.** Filenames, metadata and anything stored on the server are never used. The plain-text message never leaves the student's device.
+- **The teacher controls the pace.** *View Answer* and *Try Sampling* stay grey on every phone until the teacher opens them. Later rounds send new photos with deliberate pixel errors.
 
 ---
 
@@ -17,7 +18,26 @@ A classroom app for teaching steganography with pixel parity. Each student hides
    The *Teacher control link* in its own box at the bottom reopens this dashboard on any device. Keep it private.
 2. **Watch live progress**, for example `14 joined · 13 submitted`. Each nickname turns green once that student has submitted. When you're ready, click **Shuffle & Send** (it needs at least 2 submissions). Every submitter gets exactly one classmate's photo, and every photo is given out exactly once. Refreshing the page or clicking again keeps the same assignment. Sending also closes submissions.
 
-Then, under **Decode together**, pick any submitted photo and click **Explain on Projector**.
+Then use the **Round** panel to run the class phases, and **Decode together** to put any photo on the projector.
+
+### Class phases (teacher-controlled)
+
+| Teacher clicks | What students see | What the teacher sees |
+|---|---|---|
+| *(nothing yet, right after Shuffle & Send)* | The full received PNG. Students can study tiles and decode the first letter by hand. **View Answer** and **Try Sampling** are grey, with *Waiting for instructor*. | `14 received · 0 viewed` |
+| **① Release Answer** | **View Answer** lights up for this round. A student counts as *Viewed* once the full sentence has actually appeared on their screen (counted once, even after repeat clicks or refreshes). | `11/14 viewed`, with an expandable *Not viewed yet* list |
+| **② Start Sampling** | **Try Sampling** lights up. On the same photo, the student picks a tile, **guesses the bit first**, and then sees the result of a random sample of k pixels (8/16/32/64). Each guess is recorded. | `12/14 tried sampling`, with a *Not tried yet* list |
+| **③ New Image + Pixel Errors** (choose an error rate first) | Each student gets another classmate's photo: never their own, and never the one they had in the previous round (needs ≥ 3 participants). The server flips the blue LSB of each pixel with the chosen probability. Within a round the noisy copy is fixed, so sampling again only changes which pixels are drawn. Sampling is open right away; **View Answer** is grey again. | The new round's submitted judgments. Earlier rounds stay under *Previous rounds*. |
+| **① Release Answer** (again) | View Answer shows the original sentence, read from the **clean** original, plus a table comparing each sampling guess with the true bit. | Viewed count for the new round |
+
+These counts are for the teacher's information only. Nothing advances automatically.
+
+How the gating works:
+- The phase flags (`answerReleased`, `samplingOpen`) live on the backend, per round.
+- Student pages follow them by polling and come back to the right round and state after a phone lock or a refresh.
+- The answer endpoint refuses (`403 Waiting for instructor`) until the teacher releases the answer.
+- Before release, the student page never decodes the whole sentence: the student explainer has no *Reveal Message* or *Finish letter*, and no response contains plaintext.
+- Students still have the full PNG, so they can always decode by hand with what they learned. The app only controls when it reveals the answer automatically.
 
 ### Students (scan the QR code or open the link)
 
@@ -28,14 +48,15 @@ Then, under **Decode together**, pick any submitted photo and click **Explain on
    - hides the message, saves the result as a PNG, **re-opens that PNG and checks the message reads back exactly**, then uploads it and checks the uploaded size and SHA-256 hash
 
    Curly quotes and dashes from phone keyboards are converted to plain ASCII automatically. The character limit follows from the photo's size.
-3. Wait on the same page. When the teacher sends, the received photo and a **Decode** button appear on their own. If a student locks the phone, comes back or refreshes, the page still shows their submission or the photo they received (their session is kept in `localStorage`).
+3. Wait on the same page. When the teacher sends, the received photo appears on its own, with **Decode tile by tile**, **View Answer** and **Try Sampling** (the last two follow the teacher's phases). If a student locks the phone, comes back or refreshes, the page still shows their submission, the current round and their progress (the session is kept in `localStorage`, and the state comes from the server).
 
-### The projector explainer (the same view on student phones)
+### The projector explainer (students get the same view, without the reveal shortcuts)
 
 - It opens on the **first tile of the message body**. The message stays hidden.
 - It shows where the tile sits in the photo, the tile enlarged (views: *Photo / Blue only / Odd‑Even / Blue values*), and **Even** and **Odd** bars with their counts. A dashed line marks 144.
 - The class guesses (**Guess 0 / Guess 1**), then you **Reveal bit**. After 8 tiles the letter appears: `01000001 = 65 → A`.
-- **Show length** / **Walk through it** reads the 8‑tile length field. **Finish letter** fills in the rest of the current letter. **Reveal Message** shows the whole sentence.
+- **Show length** / **Walk through it** reads the 8‑tile length field. **Finish letter** fills in the rest of the current letter, and **Reveal Message** shows the whole sentence. Both of these are only on the teacher's projector.
+- For a round with pixel errors, the teacher can project the noisy copy, the **Clean original** (to compare counts, e.g. 136/120 vs 144/112), or a **Sampling demo** that records nothing.
 - Projector keys: `0`/`1` to guess, `Space` or `→` to reveal or go to the next tile, `←` to go back, `L` to finish the letter, `M` to reveal the message, `Esc` to close.
 
 ---
@@ -73,7 +94,7 @@ python tools/decode.py received.png --bits
 
 ## Run locally
 
-Requires **Node.js 18.17+**. There are no npm dependencies.
+Requires **Node.js 20+**. There are no npm dependencies.
 
 ```bash
 npm start
@@ -153,9 +174,10 @@ docs/                      ← GitHub Pages root (static, no build step)
   js/png.js                PNG encoder + decoder (exact pixel values, no <canvas> readback)
   js/image-prep.js         format conversion, HEIC, EXIF rotation, resize
   js/explain.js            step-by-step projector/phone explainer
+  js/sampler.js            Try Sampling (guess first, then a random k-pixel sample)
   js/teacher.js, student.js, common.js
   vendor/                  qrcode-generator (QR), heic2any (lazy-loaded)
-server/server.js           zero-dependency Node backend (state + PNG storage + shuffle)
+server/server.js           zero-dependency Node backend (state, PNG storage, rounds, phases, noisy copies)
 tools/decode.py            independent Python decoder
 test/                      node:test unit + API tests
 ```
@@ -167,14 +189,26 @@ test/                      node:test unit + API tests
 | Method & path | Who | Purpose |
 |---|---|---|
 | `POST /api/classes` | anyone | start a class → `{classId, teacherKey}` |
-| `GET /api/classes/:id/teacher` | `X-Teacher-Key` | live roster, counts, assignment |
-| `POST /api/classes/:id/shuffle` | `X-Teacher-Key` | random single-cycle derangement; idempotent |
+| `GET /api/classes/:id/teacher` | `X-Teacher-Key` | roster, current round (Viewed / Tried counts and names), previous rounds |
+| `POST /api/classes/:id/shuffle` | `X-Teacher-Key` | round 1: random single-cycle derangement; idempotent |
+| `POST /api/classes/:id/rounds/:n/release` | `X-Teacher-Key` | ① unlock View Answer for round *n* |
+| `POST /api/classes/:id/rounds/:n/sampling` | `X-Teacher-Key` | ② unlock Try Sampling for round *n* |
+| `POST /api/classes/:id/rounds` | `X-Teacher-Key` | ③ `{fromRound, errorRate}` → new round with noisy copies; idempotent per `fromRound` |
 | `POST /api/classes/:id/join` | anyone with the link | `{nickname}` → `{token, …}` |
-| `GET /api/classes/:id/me` | `X-Student-Token` | my submission / received photo |
-| `PUT /api/classes/:id/me/image` | `X-Student-Token` | raw PNG body (closed after shuffle) |
-| `GET /api/classes/:id/images/:imageId` | teacher, owner, or assigned receiver | PNG bytes |
+| `GET /api/classes/:id/me` | `X-Student-Token` | my submission, current round, phase flags, my judgments (never the message) |
+| `PUT /api/classes/:id/me/image` | `X-Student-Token` | raw PNG body; must contain a valid message (closed after shuffle) |
+| `GET /api/classes/:id/rounds/:n/answer` | `X-Student-Token` | `403` until released; then the id of the clean original to decode |
+| `POST /api/classes/:id/rounds/:n/viewed` | `X-Student-Token` | sent after the full answer is on screen; counted once |
+| `POST /api/classes/:id/rounds/:n/samples` | `X-Student-Token` | `{tile, guess, k, odd, even}`; only while sampling is open in the current round |
+| `GET /api/classes/:id/images/:imageId` | see below | PNG bytes |
 
-Teacher keys and student tokens are random secrets, and the server stores only their SHA-256 hashes. Before the shuffle, a student can only fetch their own photo.
+Teacher keys and student tokens are random secrets, and the server stores only their SHA-256 hashes.
+
+Who can fetch which image:
+- The teacher can fetch any image.
+- A student can always fetch their own photo.
+- A student can fetch the copy they received in each round.
+- A student can fetch a round's clean original only after that round's answer has been released.
 
 ## License
 

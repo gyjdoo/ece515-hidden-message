@@ -12,12 +12,17 @@ const VIEWS = [['photo', 'Photo'], ['blue', 'Blue only'], ['parity', 'Odd / Even
  * @param {{width,height,channels,data}} o.img   decoded PNG pixels
  * @param {string} o.title
  * @param {boolean} [o.projector]
+ * @param {boolean} [o.allowReveal]  teacher: true (Finish letter / Reveal Message). Students: false — the page
+ *                                    never decodes the whole message; the answer comes via View Answer.
+ * @param {number|null} [o.msgTiles] tiles used by the message (from the server); limits stepping.
+ * @param {string} [o.note]          short line shown under the title (e.g. pixel-error info)
  */
-export function openExplainer({ img, title, projector = false }) {
+export function openExplainer({ img, title, projector = false, allowReveal = true, msgTiles = null, note = '' }) {
   const grid = tileGrid(img.width, img.height);
-  const full = decode(img);                       // used for the end-of-message limit and "Reveal Message"
-  const msgLen = full.length ?? 0;
-  const lastTile = full.length !== null ? Math.min(grid.count, LENGTH_BITS + msgLen * BITS_PER_CHAR) - 1 : grid.count - 1;
+  // Full decode only where revealing is allowed (teacher). Students only ever read tile by tile.
+  const full = allowReveal ? decode(img) : null;
+  const msgEnd = msgTiles ?? (full && full.length !== null ? LENGTH_BITS + full.length * BITS_PER_CHAR : grid.count);
+  const lastTile = Math.max(0, Math.min(grid.count, msgEnd) - 1);
   const cache = new Map();
   const tile = (i) => { if (!cache.has(i)) cache.set(i, readTile(img, i)); return cache.get(i); };
 
@@ -61,7 +66,7 @@ export function openExplainer({ img, title, projector = false }) {
     h('p', { class: 'rule' },
       'Rule: each full 16×16 tile holds one bit in its blue channel. More odd values → 1, more even → 0, 128 vs 128 → can\'t tell. ',
       'Tiles 0–7 give the number of characters; then every 8 tiles make one ASCII letter.',
-      projector ? h('span', {}, ' Keys: ', h('span', { class: 'kbd' }, '0'), ' / ', h('span', { class: 'kbd' }, '1'), ' guess · ', h('span', { class: 'kbd' }, 'Space'), ' reveal / next · ', h('span', { class: 'kbd' }, '←'), ' back · ', h('span', { class: 'kbd' }, 'M'), ' message') : ''),
+      projector && allowReveal ? h('span', {}, ' Keys: ', h('span', { class: 'kbd' }, '0'), ' / ', h('span', { class: 'kbd' }, '1'), ' guess · ', h('span', { class: 'kbd' }, 'Space'), ' reveal / next · ', h('span', { class: 'kbd' }, '←'), ' back · ', h('span', { class: 'kbd' }, 'M'), ' message') : ''),
   );
 
   for (const [key, label] of VIEWS) {
@@ -81,6 +86,7 @@ export function openExplainer({ img, title, projector = false }) {
   }
   function back() { if (st.pos > 0) { st.pos--; render(); } }
   function finishLetter() {
+    if (!allowReveal) return;
     const start = st.pos < LENGTH_BITS ? 0 : st.pos - ((st.pos - LENGTH_BITS) % BITS_PER_CHAR);
     const end = Math.min(lastTile, start + BITS_PER_CHAR - 1);
     for (let i = start; i <= end; i++) st.revealed.add(i);
@@ -89,7 +95,7 @@ export function openExplainer({ img, title, projector = false }) {
   }
   function showLength() { for (let i = 0; i < LENGTH_BITS; i++) st.revealed.add(i); render(); }
   function walkLength() { st.pos = 0; render(); }
-  function revealMessage() { st.showMessage = true; render(); banner.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  function revealMessage() { if (!allowReveal) return; st.showMessage = true; render(); banner.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
 
   function onKey(e) {
     if (e.target?.closest?.('input, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -209,8 +215,10 @@ export function openExplainer({ img, title, projector = false }) {
     } else {
       btns.push(h('button', { class: 'btn primary', onclick: next, disabled: atEnd }, atEnd ? 'End of message' : 'Next tile ▶'));
     }
-    btns.push(h('button', { class: 'btn', onclick: finishLetter }, st.pos < LENGTH_BITS ? 'Finish length' : 'Finish letter'));
-    btns.push(h('button', { class: 'btn ok', onclick: revealMessage }, 'Reveal Message'));
+    if (allowReveal) {
+      btns.push(h('button', { class: 'btn', onclick: finishLetter }, st.pos < LENGTH_BITS ? 'Finish length' : 'Finish letter'));
+      btns.push(h('button', { class: 'btn ok', onclick: revealMessage }, 'Reveal Message'));
+    }
     controls.replaceChildren(...btns);
   }
 
@@ -269,7 +277,7 @@ export function openExplainer({ img, title, projector = false }) {
     const msgRow = h('div', {}, h('div', { class: 'lbl', style: 'font-weight:700' }, 'Message so far'), strip);
     bytesBox.replaceChildren(lenRow, charRow, msgRow);
 
-    if (st.showMessage) {
+    if (st.showMessage && full) {
       banner.replaceChildren(full.length === null || (full.error && !full.text)
         ? h('div', { class: 'notice err' }, full.error || 'No message found.')
         : h('div', { class: 'reveal-banner' }, `“${full.text}”`),
@@ -287,7 +295,8 @@ export function openExplainer({ img, title, projector = false }) {
     drawWhere(); drawZoom(); renderBars(); renderControls(); renderBytes();
   }
 
-  if (full.length === null || full.length > grid.count) {
+  if (note) body.prepend(h('div', { class: 'notice info' }, note));
+  if (full && (full.length === null || full.length > grid.count)) {
     body.prepend(h('div', { class: 'notice warn' }, full.error || 'This photo does not seem to contain a message.'));
   }
   document.body.append(root);

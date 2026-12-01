@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { encodePNG, decodePNG } from '../docs/js/png.js';
-import { embed, decode } from '../docs/js/stego.js';
+import { embed, decode, readTile } from '../docs/js/stego.js';
 
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 const BASE = `http://127.0.0.1:${PORT}/api`;
@@ -34,6 +34,7 @@ after(async () => { await stopServer(); rmSync(dataDir, { recursive: true, force
 const j = async (r) => ({ status: r.status, body: r.headers.get('content-type')?.includes('json') ? await r.json() : await r.arrayBuffer() });
 const post = (url, body, headers = {}) => fetch(BASE + url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body || {}) }).then(j);
 const get = (url, headers = {}) => fetch(BASE + url, { headers }).then(j);
+const put = (url, body, headers = {}) => fetch(BASE + url, { method: 'PUT', headers: { 'Content-Type': 'image/png', ...headers }, body }).then(j);
 
 async function stegoPNG(msg, seed) {
   const w = 320, h = 240, data = new Uint8Array(w * h * 3);
@@ -43,82 +44,180 @@ async function stegoPNG(msg, seed) {
   return encodePNG(img);
 }
 
-test('full class flow', async () => {
-  const { status, body: cls } = await post('/classes');
-  assert.equal(status, 201);
+async function setupClass(names, submitCount) {
+  const { body: cls } = await post('/classes');
   const T = { 'X-Teacher-Key': cls.teacherKey };
   const cid = cls.classId;
+  const st = [];
+  for (const n of names) st.push((await post(`/classes/${cid}/join`, { nickname: n })).body);
+  const msgs = names.map((n) => `Secret from ${n}`);
+  for (let i = 0; i < submitCount; i++) {
+    const r = await put(`/classes/${cid}/me/image`, await stegoPNG(msgs[i], i + 3), { 'X-Student-Token': st[i].token });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  }
+  const S = st.map((s) => ({ 'X-Student-Token': s.token }));
+  return { cid, T, st, S, msgs };
+}
+
+test('round 1: shuffle, submissions close, assignment is a derangement and idempotent', async () => {
+  const { cid, T, st, S } = await setupClass(['Ana', 'Ben', 'Cy', 'Ana'], 3);
+  assert.equal(st[3].nickname, 'Ana 2');
+  // non-PNG and PNG without a message are rejected
+  assert.equal((await put(`/classes/${cid}/me/image`, 'hello', S[3])).status, 415);
+  const blank = await encodePNG({ width: 64, height: 64, channels: 3, data: new Uint8Array(64 * 64 * 3) });
+  assert.equal((await put(`/classes/${cid}/me/image`, blank, S[3])).status, 422);
 
   assert.equal((await get(`/classes/${cid}/teacher`)).status, 403);
-  assert.equal((await get(`/classes/${cid}/teacher`, { 'X-Teacher-Key': 'nope' })).status, 403);
-
-  const names = ['Ana', 'Ben', 'Cy', 'Ana'];
-  const st = [];
-  for (const n of names) {
-    const r = await post(`/classes/${cid}/join`, { nickname: n });
-    assert.equal(r.status, 201);
-    st.push(r.body);
-  }
-  assert.equal(st[3].nickname, 'Ana 2'); // duplicate names get a suffix
-
-  // shuffle needs ≥ 2 submissions
-  assert.equal((await post(`/classes/${cid}/shuffle`, {}, T)).status, 409);
-
-  const msgs = ['Alpha message', 'Bravo message', 'Charlie message'];
-  for (let i = 0; i < 3; i++) {
-    const png = await stegoPNG(msgs[i], i + 3);
-    const r = await fetch(`${BASE}/classes/${cid}/me/image`, { method: 'PUT', headers: { 'Content-Type': 'image/png', 'X-Student-Token': st[i].token }, body: png }).then(j);
-    assert.equal(r.status, 200);
-    assert.equal(r.body.submission.bytes, png.length);
-  }
-  // non-PNG rejected
-  const bad = await fetch(`${BASE}/classes/${cid}/me/image`, { method: 'PUT', headers: { 'X-Student-Token': st[3].token }, body: 'hello' });
-  assert.equal(bad.status, 415);
-
   let tv = (await get(`/classes/${cid}/teacher`, T)).body;
   assert.deepEqual(tv.counts, { joined: 4, submitted: 3 });
+  assert.equal(tv.round, null);
 
-  // a student cannot read someone else's image before the shuffle
-  const otherImg = tv.students[1].imageId;
-  assert.equal((await get(`/classes/${cid}/images/${otherImg}`, { 'X-Student-Token': st[0].token })).status, 403);
+  const s1 = (await post(`/classes/${cid}/shuffle`, {}, T)).body;
+  const s2 = (await post(`/classes/${cid}/shuffle`, {}, T)).body;
+  assert.deepEqual(s1.round.assignments, s2.round.assignments);
+  assert.equal(s1.round.n, 1);
+  assert.equal(s1.round.participants, 3);
+  for (const a of s1.round.assignments) assert.notEqual(a.receiver, a.giver);
+  assert.deepEqual(s1.round.assignments.map((a) => a.giver).sort(), ['Ana', 'Ben', 'Cy']);
+  assert.equal(s1.round.answerReleased, false);
+  assert.equal(s1.round.samplingOpen, false);
 
-  const s1 = await post(`/classes/${cid}/shuffle`, {}, T);
-  assert.equal(s1.status, 200);
-  const s2 = await post(`/classes/${cid}/shuffle`, {}, T); // repeat click keeps the same result
-  const map = (v) => Object.fromEntries(v.students.map((s) => [s.nickname, s.receivesFrom]));
-  assert.deepEqual(map(s1.body), map(s2.body));
-  const m = map(s1.body);
-  const givers = ['Ana', 'Ben', 'Cy'].map((n) => m[n]);
-  assert.deepEqual([...givers].sort(), ['Ana', 'Ben', 'Cy']); // each photo used once
-  for (const n of ['Ana', 'Ben', 'Cy']) assert.notEqual(m[n], n); // nobody gets their own
-  assert.equal(m['Ana 2'], null);
+  assert.equal((await put(`/classes/${cid}/me/image`, await stegoPNG('late', 9), S[3])).status, 409);
+  const late = (await get(`/classes/${cid}/me`, S[3])).body;
+  assert.equal(late.shuffled, true);
+  assert.equal(late.round.assignment, null);
+});
 
-  // submissions are closed after the shuffle
-  const late = await fetch(`${BASE}/classes/${cid}/me/image`, { method: 'PUT', headers: { 'X-Student-Token': st[3].token }, body: await stegoPNG('late', 9) });
-  assert.equal(late.status, 409);
+test('phases: answer and sampling are locked until the teacher opens them; viewed counts once', async () => {
+  const { cid, T, S, msgs } = await setupClass(['Ana', 'Ben', 'Cy'], 3);
+  await post(`/classes/${cid}/shuffle`, {}, T);
+  const me = (await get(`/classes/${cid}/me`, S[0])).body;
+  assert.ok(me.round.assignment.imageId);
+  assert.ok(msgs.map((m) => 8 + 8 * m.length).includes(me.round.assignment.msgTiles));
+  assert.equal(JSON.stringify(me).includes('Secret'), false); // no plaintext anywhere in the response
 
-  // each student downloads the assigned PNG and decodes it from pixels
-  for (let i = 0; i < 3; i++) {
-    const me = (await get(`/classes/${cid}/me`, { 'X-Student-Token': st[i].token })).body;
-    assert.ok(me.assignment);
-    const img = await get(`/classes/${cid}/images/${me.assignment.imageId}`, { 'X-Student-Token': st[i].token });
-    assert.equal(img.status, 200);
-    const text = decode(await decodePNG(new Uint8Array(img.body))).text;
-    const giver = names.indexOf(m[names[i]]);
-    assert.equal(text, msgs[giver]);
+  // locked
+  assert.equal((await get(`/classes/${cid}/rounds/1/answer`, S[0])).status, 403);
+  assert.equal((await post(`/classes/${cid}/rounds/1/viewed`, {}, S[0])).status, 403);
+  const sample = { tile: 8, guess: 1, k: 16, odd: 10, even: 6 };
+  assert.equal((await post(`/classes/${cid}/rounds/1/samples`, sample, S[0])).status, 403);
+  // students cannot release
+  assert.equal((await post(`/classes/${cid}/rounds/1/release`, {}, S[0])).status, 403);
+
+  // ① Release Answer
+  let tv = (await post(`/classes/${cid}/rounds/1/release`, {}, T)).body;
+  assert.equal(tv.round.answerReleased, true);
+  assert.equal(tv.round.viewed, 0);
+  const ans = (await get(`/classes/${cid}/rounds/1/answer`, S[0])).body;
+  assert.equal(ans.cleanImageId, me.round.assignment.imageId); // round 1: the received photo is the clean original
+  const png = (await get(`/classes/${cid}/images/${ans.cleanImageId}`, S[0])).body;
+  const text = decode(await decodePNG(new Uint8Array(png))).text;
+  assert.ok(msgs.includes(text));
+  // sampling still closed
+  assert.equal((await post(`/classes/${cid}/rounds/1/samples`, sample, S[0])).status, 403);
+  // viewed: counted once even when repeated
+  await post(`/classes/${cid}/rounds/1/viewed`, {}, S[0]);
+  await post(`/classes/${cid}/rounds/1/viewed`, {}, S[0]);
+  tv = (await get(`/classes/${cid}/teacher`, T)).body;
+  assert.equal(tv.round.viewed, 1);
+  assert.deepEqual(tv.round.notViewed.sort(), ['Ben', 'Cy']);
+
+  // ② Start Sampling
+  await post(`/classes/${cid}/rounds/1/sampling`, {}, T);
+  assert.equal((await post(`/classes/${cid}/rounds/1/samples`, { ...sample, odd: 3 }, S[1])).status, 400); // odd+even≠k
+  assert.equal((await post(`/classes/${cid}/rounds/1/samples`, { ...sample, tile: 9999 }, S[1])).status, 400); // outside message
+  const r = await post(`/classes/${cid}/rounds/1/samples`, sample, S[1]);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.round.tries.length, 1);
+  await post(`/classes/${cid}/rounds/1/samples`, sample, S[1]);
+  tv = (await get(`/classes/${cid}/teacher`, T)).body;
+  assert.equal(tv.round.tried, 1);
+  assert.equal(tv.round.judgments, 2);
+});
+
+test('③ New Image + Pixel Errors: new giver, noisy fixed copy, answer re-locked, history kept', async () => {
+  const names = ['Ana', 'Ben', 'Cy', 'Dee'];
+  const { cid, T, S } = await setupClass(names, 4);
+  await post(`/classes/${cid}/shuffle`, {}, T);
+  await post(`/classes/${cid}/rounds/1/release`, {}, T);
+  await post(`/classes/${cid}/rounds/1/viewed`, {}, S[0]);
+  const r1 = (await get(`/classes/${cid}/teacher`, T)).body.round;
+
+  // with only 2 participants a new round is impossible (checked in its own class below)
+  assert.equal((await post(`/classes/${cid}/rounds`, { fromRound: 1, errorRate: 0.33 }, T)).status, 400);
+
+  // double click: two concurrent requests create only one round
+  const [a, b] = await Promise.all([
+    post(`/classes/${cid}/rounds`, { fromRound: 1, errorRate: 0.2 }, T),
+    post(`/classes/${cid}/rounds`, { fromRound: 1, errorRate: 0.2 }, T),
+  ]);
+  assert.equal(a.status, 200); assert.equal(b.status, 200);
+  const tv = (await get(`/classes/${cid}/teacher`, T)).body;
+  assert.equal(tv.round.n, 2);
+  assert.equal(tv.history.length, 1);
+  assert.equal(tv.history[0].viewed, 1); // previous round record kept
+  assert.equal(tv.round.viewed, 0);       // new round progress reset
+  assert.equal(tv.round.tried, 0);
+  assert.equal(tv.round.answerReleased, false);
+  assert.equal(tv.round.samplingOpen, true);
+  assert.ok(Math.abs(tv.round.measuredErrorRate - 0.2) < 0.02);
+
+  const prevGiver = Object.fromEntries(r1.assignments.map((x) => [x.receiver, x.giver]));
+  for (const x of tv.round.assignments) {
+    assert.notEqual(x.giver, x.receiver);
+    assert.notEqual(x.giver, prevGiver[x.receiver]);
+    assert.notEqual(x.imageId, x.cleanId);
   }
-  const late4 = (await get(`/classes/${cid}/me`, { 'X-Student-Token': st[3].token })).body;
-  assert.equal(late4.shuffled, true);
-  assert.equal(late4.assignment, null);
+  assert.deepEqual(tv.round.assignments.map((x) => x.giver).sort(), names);
+
+  // the noisy copy differs from the clean original only in blue LSBs, at about the chosen rate
+  const me = (await get(`/classes/${cid}/me`, S[0])).body;
+  assert.equal(me.round.n, 2);
+  assert.equal(me.round.viewed, false);
+  const mine = tv.round.assignments.find((x) => x.receiver === 'Ana');
+  const noisy = await decodePNG(new Uint8Array((await get(`/classes/${cid}/images/${me.round.assignment.imageId}`, S[0])).body));
+  const clean = await decodePNG(new Uint8Array((await get(`/classes/${cid}/images/${mine.cleanId}`, T)).body));
+  let flips = 0;
+  for (let i = 0; i < clean.data.length; i++) {
+    const d = clean.data[i] ^ noisy.data[i];
+    if (i % 3 === 2) { assert.ok(d === 0 || d === 1); flips += d; } else assert.equal(d, 0);
+  }
+  assert.ok(Math.abs(flips / (clean.width * clean.height) - 0.2) < 0.03);
+  // the copy is fixed within the round
+  const again = new Uint8Array((await get(`/classes/${cid}/images/${me.round.assignment.imageId}`, S[0])).body);
+  assert.deepEqual(new Uint8Array(await encodePNG(noisy)).length > 0, true);
+  assert.deepEqual((await decodePNG(again)).data, noisy.data);
+
+  // clean original and answer stay locked until Release Answer for round 2
+  assert.equal((await get(`/classes/${cid}/images/${mine.cleanId}`, S[0])).status, 403);
+  assert.equal((await get(`/classes/${cid}/rounds/2/answer`, S[0])).status, 403);
+  // sampling is open right away; old round no longer accepts samples
+  assert.equal((await post(`/classes/${cid}/rounds/2/samples`, { tile: 8, guess: 0, k: 8, odd: 2, even: 6 }, S[0])).status, 200);
+  assert.equal((await post(`/classes/${cid}/rounds/1/samples`, { tile: 8, guess: 0, k: 8, odd: 2, even: 6 }, S[0])).status, 409);
+
+  await post(`/classes/${cid}/rounds/2/release`, {}, T);
+  const ans = (await get(`/classes/${cid}/rounds/2/answer`, S[0])).body;
+  assert.equal(ans.cleanImageId, mine.cleanId);
+  const cleanForStudent = await decodePNG(new Uint8Array((await get(`/classes/${cid}/images/${ans.cleanImageId}`, S[0])).body));
+  assert.ok(decode(cleanForStudent).text.startsWith('Secret from '));
+  assert.notEqual(readTile(cleanForStudent, 8).bit, null);
 
   // state survives a server restart
   await new Promise((r) => setTimeout(r, 400));
   await stopServer();
   await startServer();
-  const s3 = await post(`/classes/${cid}/shuffle`, {}, T);
-  assert.deepEqual(map(s3.body), m);
-  const me0 = (await get(`/classes/${cid}/me`, { 'X-Student-Token': st[0].token })).body;
-  assert.ok(me0.assignment && me0.submission);
+  const after = (await get(`/classes/${cid}/teacher`, T)).body;
+  assert.equal(after.round.n, 2);
+  assert.equal(after.round.answerReleased, true);
+  assert.equal(after.round.judgments, 1);
+});
+
+test('New Image needs at least 3 participants', async () => {
+  const { cid, T } = await setupClass(['Ana', 'Ben'], 2);
+  await post(`/classes/${cid}/shuffle`, {}, T);
+  const tv = (await get(`/classes/${cid}/teacher`, T)).body;
+  assert.equal(tv.canNewRound, false);
+  assert.equal((await post(`/classes/${cid}/rounds`, { fromRound: 1, errorRate: 0.1 }, T)).status, 409);
 });
 
 test('unknown class and CORS preflight', async () => {

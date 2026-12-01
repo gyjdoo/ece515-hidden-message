@@ -75,10 +75,24 @@
     </section>
 
     <section id="recvView" class="card" hidden>
-      <h2><span class="step-no">3</span>You received a classmate's photo</h2>
-      <p class="hint">Somewhere in its blue pixels is a sentence. Decode it tile by tile.</p>
+      <h2><span class="step-no" id="roundNo">3</span><span id="recvTitle">You received a classmate's photo</span></h2>
+      <div id="roundNote" class="notice warn" hidden></div>
+      <p class="hint">Somewhere in its blue pixels is a sentence. Read it tile by tile.</p>
       <div class="received"><img id="recvImg" alt="Received photo"></div>
-      <button id="decodeBtn" class="btn primary block xl" style="margin-top:14px">Decode</button>
+      <button id="decodeBtn" class="btn primary block xl" style="margin-top:14px">Decode tile by tile</button>
+      <div class="gates">
+        <div class="gate">
+          <button id="answerBtn" class="btn" disabled>View Answer</button>
+          <span class="waiting" id="answerWait">Waiting for instructor</span>
+          <span class="chip ok" id="viewedChip" hidden>Viewed ✓</span>
+        </div>
+        <div class="gate">
+          <button id="sampleBtn" class="btn" disabled>Try Sampling</button>
+          <span class="waiting" id="sampleWait">Waiting for instructor</span>
+          <span class="chip ok" id="triedChip" hidden></span>
+        </div>
+      </div>
+      <div id="answerBox" hidden></div>
     </section>
 
     <section id="lateView" class="notice warn" hidden>

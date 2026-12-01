@@ -55,9 +55,42 @@
         </article>
       </div>
 
-      <article class="card" style="margin-top:16px">
-        <h2><span class="step-no">3</span>Decode together</h2>
-        <p class="hint">Pick any submitted photo and click <b>Explain on Projector</b>. The message stays hidden until you reveal it tile by tile.</p>
+      <article class="card" id="roundCard" style="margin-top:16px" hidden>
+        <div class="round-head">
+          <h2><span class="step-no">3</span><span id="roundTitle">Round 1</span></h2>
+          <div class="chips" id="roundChips"></div>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="num" id="statReceived">0</div><div class="lbl" id="statReceivedLbl">received</div></div>
+          <div class="stat"><div class="num" id="statViewed">0/0</div><div class="lbl">viewed the answer</div>
+            <details id="notViewedBox"><summary>Not viewed yet</summary><div class="names" id="notViewed"></div></details></div>
+          <div class="stat"><div class="num" id="statTried">0/0</div><div class="lbl" id="statTriedLbl">tried sampling</div>
+            <details id="notTriedBox"><summary>Not tried yet</summary><div class="names" id="notTried"></div></details></div>
+        </div>
+        <div class="phase-steps">
+          <div class="phase">
+            <button id="releaseBtn" class="btn primary">① Release Answer</button>
+            <p id="releaseNote">Students can open View Answer for this round.</p>
+          </div>
+          <div class="phase">
+            <button id="samplingBtn" class="btn primary">② Start Sampling</button>
+            <p id="samplingNote">Students sample the same photo: guess a bit, then see the sample.</p>
+          </div>
+          <div class="phase">
+            <div class="row"><label for="errRate" class="hint" style="margin:0;white-space:nowrap">Pixel error rate</label>
+              <select id="errRate"></select></div>
+            <button id="newRoundBtn" class="btn">③ New Image + Pixel Errors</button>
+            <p id="newRoundNote">Everyone gets another classmate's photo with flipped blue bits. Answer locks again.</p>
+          </div>
+        </div>
+        <details class="history" id="historyBox" hidden><summary class="hint" style="font-weight:650">Previous rounds</summary>
+          <div class="table-wrap"><table class="tries"><thead><tr><th>Round</th><th>Pixel errors</th><th>Received</th><th>Viewed</th><th>Tried sampling</th><th>Judgments</th></tr></thead><tbody id="historyRows"></tbody></table></div>
+        </details>
+      </article>
+
+      <article class="card">
+        <h2><span class="step-no" id="demoNo">3</span>Decode together</h2>
+        <p class="hint">Pick any photo and click <b>Explain on Projector</b>. The message stays hidden until you reveal it tile by tile.</p>
         <ul id="demoList" class="demo-list"><li class="muted" style="border:0">No photos submitted yet.</li></ul>
       </article>
 
