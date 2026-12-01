@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ECE 515 · Hidden Message Exchange</title>
+  <meta name="description" content="Teacher dashboard: start a class, watch submissions, shuffle photos and decode hidden messages together.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="config.js"></script>
+  <script src="vendor/qrcode-generator-1.4.4.js"></script>
+  <script type="module" src="js/teacher.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="favicon.svg" alt="">
+      <div><h1>ECE 515 · Hidden Message Exchange</h1><p>Teacher</p></div>
+    </div>
+    <span id="classTag" class="pill" hidden></span>
+  </header>
+
+  <main>
+    <div id="err" class="notice err" hidden></div>
+
+    <!-- Before class -->
+    <section id="landing" class="card hero" hidden>
+      <h2>Hide a sentence in a photo.<br>Swap. Decode it from the pixels.</h2>
+      <p>Click Start Class to get a link and QR code for students. No accounts, passwords or room codes.</p>
+      <div class="row">
+        <button id="startBtn" class="btn primary xl">Start Class</button>
+        <button id="resumeBtn" class="btn xl" hidden>Resume last class</button>
+      </div>
+    </section>
+
+    <!-- During class -->
+    <section id="dash" hidden>
+      <div class="grid-2">
+        <article class="card join-card">
+          <h2><span class="step-no">1</span>Students join</h2>
+          <div class="qr" id="qr"></div>
+          <div class="link-row">
+            <code id="joinLink"></code>
+            <button id="copyJoin" class="btn primary">Copy Link</button>
+          </div>
+          <p class="hint">Scan the code or open the link on a phone or laptop. Same page either way.</p>
+        </article>
+
+        <article class="card">
+          <h2><span class="step-no" id="step2no">2</span>Live progress</h2>
+          <div class="big-count" aria-live="polite"><span id="nJoined">0</span> joined<span class="sep">·</span><span id="nSubmitted">0</span> submitted</div>
+          <ul id="roster" class="roster"></ul>
+          <button id="shuffleBtn" class="btn primary xl block" disabled>Shuffle &amp; Send</button>
+          <p id="shuffleNote" class="hint">Needs at least 2 submitted photos. Sending closes submissions.</p>
+        </article>
+      </div>
+
+      <article class="card" style="margin-top:16px">
+        <h2><span class="step-no">3</span>Decode together</h2>
+        <p class="hint">Pick any submitted photo and click <b>Explain on Projector</b>. The message stays hidden until you reveal it tile by tile.</p>
+        <ul id="demoList" class="demo-list"><li class="muted" style="border:0">No photos submitted yet.</li></ul>
+      </article>
+
+      <article class="card">
+        <h2 style="font-size:1rem">Teacher control link <span class="pill">keep private</span></h2>
+        <p class="hint">Bookmark or copy this to reopen this dashboard later, on any device. Do not show it to students.</p>
+        <div class="link-row">
+          <code id="teacherLink" style="filter:blur(4px)" title="Hidden — use Copy"></code>
+          <button id="copyTeacher" class="btn">Copy</button>
+        </div>
+        <div class="row end" style="margin-top:12px"><button id="newClass" class="btn ghost small">Start a new class…</button></div>
+      </article>
+    </section>
+  </main>
+  <footer class="foot">Every message is read from PNG pixel parity only — never from filenames, metadata or the server.</footer>
+</body>
+</html>

@@ -1,0 +1,17 @@
+# One-click backend on Render (https://render.com → New → Blueprint → pick this repo).
+services:
+  - type: web
+    name: ece515-hidden-message
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: node server/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CLASS_TTL_HOURS
+        value: "72"
+      # Optional: lock CORS to your GitHub Pages origin, e.g. https://yourname.github.io
+      - key: ALLOW_ORIGIN
+        value: "*"

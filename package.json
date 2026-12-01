@@ -1,0 +1,14 @@
+{
+  "name": "ece515-hidden-message-exchange",
+  "version": "1.0.0",
+  "description": "ECE 515 classroom app: hide a sentence in a photo, shuffle, and decode it together from pixel parity.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test test/*.test.mjs"
+  }
+}
