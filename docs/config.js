@@ -4,5 +4,5 @@
 //  • For GitHub Pages, put your backend URL here, e.g.
 //      apiBase: "https://ece515-hme.onrender.com"
 window.HME_CONFIG = {
-  apiBase: ""
+  apiBase: "https://ece515-hidden-message.onrender.com"
 };
